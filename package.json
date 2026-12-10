@@ -1,0 +1,59 @@
+{
+  "name": "easystart-pay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "workspaces": [
+    "apps/web",
+    "apps/api",
+    "shared",
+    "contracts"
+  ],
+  "scripts": {
+    "dev": "npm run build -w @easystart/shared && concurrently -k -n API,WEB -c blue,cyan \"npm run dev -w @easystart/api\" \"npm run dev -w @easystart/web\"",
+    "chain:local": "npm exec -w @easystart/contracts -- hardhat node --chain-id 11155111 --port 8545",
+    "deploy:local": "npm run deploy:local -w @easystart/contracts",
+    "build": "npm run build -w @easystart/shared && npm run build -w @easystart/api && npm run build -w @easystart/web",
+    "typecheck": "npm run build -w @easystart/shared && npm run typecheck -w @easystart/api && npm run typecheck -w @easystart/web && npm run typecheck -w @easystart/contracts",
+    "lint": "eslint \"apps/{web,api}/src/**/*.{ts,tsx}\" \"shared/src/**/*.ts\" \"contracts/hardhat.config.ts\" \"contracts/{test,scripts}/**/*.ts\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "contracts:compile": "npm run compile -w @easystart/contracts",
+    "contracts:test": "npm run test -w @easystart/contracts"
+  },
+  "overrides": {
+    "tar": "^7.4.3",
+    "tinypool": "^2.1.2",
+    "adm-zip": "^0.5.16",
+    "postcss": "^8.5.34",
+    "decode-uri-component": "^0.4.1",
+    "diff": "^7.0.0",
+    "toml": "^3.0.0",
+    "uuid": "^11.1.1",
+    "re2": "^1.26.1",
+    "cross-spawn@^7.0.0": "7.1.1",
+    "ws@^8.0.0": "8.23.1",
+    "@grpc/grpc-js@^1.0.0": "1.14.7",
+    "js-yaml@^4.0.0": "4.3.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.29.0",
+    "@firebase/rules-unit-testing": "4.0.1",
+    "@playwright/test": "1.53.2",
+    "@types/node": "22.15.32",
+    "@typescript-eslint/eslint-plugin": "8.35.0",
+    "@typescript-eslint/parser": "8.35.0",
+    "concurrently": "9.1.2",
+    "eslint": "9.29.0",
+    "firebase-tools": "14.7.0",
+    "globals": "16.2.0",
+    "supertest": "7.1.1",
+    "tsx": "4.20.3",
+    "typescript": "5.8.3",
+    "vitest": "3.2.4"
+  }
+}

@@ -1,0 +1,173 @@
+import { Router } from 'express';
+import { createHash, randomUUID } from 'node:crypto';
+import { id as hashText, ZeroAddress } from 'ethers';
+import { z } from 'zod';
+import { HASH_PATTERN, paymentDraftSchema, type PaymentIntent, type RiskAssessment } from '@easystart/shared';
+import { firestore } from '../config/firebase.js';
+import { env, processorConfigForMode, type NetworkMode } from '../config/env.js';
+import { authenticate, principal } from '../middleware/auth.js';
+import { ApiError } from '../middleware/errors.js';
+import { assertProcessorCode, assertSupportedChain, normalizedAddress, requestNetworkMode, rpcProvider, withTimeout } from '../services/chain.js';
+import { preHydrateLocalAccountsOnChain } from '../services/localBalanceStore.js';
+import { assessRisk } from '../services/risk.js';
+import { matchesTransaction, processorInterface } from '../services/paymentVerification.js';
+import { verifyPayment } from '../services/verifyPayment.js';
+import { getWallets } from './wallets.js';
+import { toTransaction } from './dashboard.js';
+
+export const paymentsRouter = Router();
+paymentsRouter.use(authenticate);
+const uuidSchema = z.string().uuid();
+function processorAddress(mode: NetworkMode) {
+  if (!env.experimentalPayments) throw new ApiError(503, 'PAYMENTS_DISABLED', 'Experimental testnet sending is disabled until reconciliation and deployment reviews are complete.');
+  const cfg = processorConfigForMode(mode);
+  if (!cfg.address || !cfg.rpcUrl || !/^0x[0-9a-fA-F]{64}$/.test(cfg.codeHash)) throw new ApiError(503, 'PAYMENTS_NOT_CONFIGURED', 'An RPC and verified payment contract must be configured before sending.');
+  let address: string;
+  try { address = normalizedAddress(cfg.address); } catch { throw new ApiError(503, 'PAYMENTS_NOT_CONFIGURED', 'The configured payment contract address is invalid.'); }
+  if (address === ZeroAddress) throw new ApiError(503, 'PAYMENTS_NOT_CONFIGURED', 'The payment contract address is invalid.');
+  return { address, codeHash: cfg.codeHash.toLowerCase() };
+}
+function assertCurrentProcessor(data: FirebaseFirestore.DocumentData, configured: { address: string; codeHash: string }) {
+  if (String(data.processorAddress).toLowerCase() !== configured.address.toLowerCase() || String(data.processorCodeHash).toLowerCase() !== configured.codeHash) {
+    throw new ApiError(409, 'PROCESSOR_CHANGED', 'The payment contract configuration changed. Do not sign this draft; it requires reconciliation.');
+  }
+}
+function toPayment(id: string, d: FirebaseFirestore.DocumentData, uid: string): PaymentIntent {
+  return { ...toTransaction(id, d, uid), senderWalletId: d.senderWalletId, paymentRequestId: d.paymentRequestId ?? null, reference: d.reference, deadline: d.deadline, processorAddress: d.processorAddress, risk: d.risk as RiskAssessment, confirmationCount: d.confirmationCount ?? 0, failureReason: d.failureReason ?? null };
+}
+async function ownedPayment(id: string, uid: string) {
+  const snap = await firestore().collection('transactions').doc(uuidSchema.parse(id)).get(), data = snap.data();
+  if (!data || data.ownerUid !== uid) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+  return { id: snap.id, data };
+}
+paymentsRouter.post('/drafts', async (req, res) => {
+  const current = principal(req), input = paymentDraftSchema.parse(req.body), key = uuidSchema.parse(req.header('Idempotency-Key'));
+  const mode = requestNetworkMode(req);
+  if (current.email && !current.emailVerified) throw new ApiError(403, 'EMAIL_NOT_VERIFIED', 'Verify your email before sending a payment.');
+  assertSupportedChain(input.chainId);
+  if (input.tokenAddress !== null) throw new ApiError(400, 'TOKEN_NOT_SUPPORTED', 'Only native Sepolia ETH payments are currently supported.');
+  const { address: processor, codeHash } = processorAddress(mode), recipient = normalizedAddress(input.recipient), wallets = await getWallets(current.uid), sender = wallets.find((w) => w.id === input.senderWalletId && w.chainId === input.chainId);
+  if (!sender) throw new ApiError(403, 'VERIFIED_WALLET_REQUIRED', 'A verified wallet is required to send a payment.');
+  if (sender.address.toLowerCase() === recipient.toLowerCase()) throw new ApiError(400, 'SAME_RECIPIENT', 'Choose a different recipient wallet.');
+  const db = firestore(), id = randomUUID(), now = Date.now(), createdAt = new Date(now).toISOString();
+  const history = await db.collection('transactions').where('ownerUid', '==', current.uid).orderBy('createdAt', 'desc').limit(50).get();
+  const risk = assessRisk({ amountBaseUnits: input.amountBaseUnits, recipient, recent: history.docs.map((d) => d.data()) });
+  const canonical = { ...input, recipient, networkMode: mode, processorAddress: processor, processorCodeHash: codeHash };
+  const payloadHash = createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+  const idemRef = db.collection('idempotencyKeys').doc(createHash('sha256').update(`${current.uid}:payment:${key}`).digest('hex'));
+  const paymentRef = db.collection('transactions').doc(id);
+  const result = await db.runTransaction(async (tx) => {
+    const existing = await tx.get(idemRef);
+    if (existing.exists) {
+      if (existing.data()?.payloadHash !== payloadHash) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', 'This idempotency key was already used with different payment details.');
+      const prior = await tx.get(db.collection('transactions').doc(existing.data()!.resourceId));
+      if (!prior.exists) throw new ApiError(409, 'IDEMPOTENCY_INCONSISTENT', 'The original payment is unavailable.');
+      return toPayment(prior.id, prior.data()!, current.uid);
+    }
+    const requestRef = input.paymentRequestId ? db.collection('paymentRequests').doc(input.paymentRequestId) : null;
+    const [requestSnap, recipientOwner] = await Promise.all([requestRef ? tx.get(requestRef) : Promise.resolve(null), tx.get(db.collection('walletOwners').doc(`${input.chainId}_${recipient.toLowerCase()}`))]);
+    const requestData = requestSnap?.data();
+    if (requestRef) {
+      if (!requestData || requestData.status !== 'open' || Date.parse(requestData.expiresAt) <= now) throw new ApiError(410, 'REQUEST_NOT_OPEN', 'This payment request has expired or is no longer available.');
+      if (requestData.chainId !== input.chainId || requestData.walletAddress.toLowerCase() !== recipient.toLowerCase() || (requestData.amountBaseUnits && requestData.amountBaseUnits !== input.amountBaseUnits)) throw new ApiError(400, 'REQUEST_MISMATCH', 'Payment details do not match the verified request.');
+      // A cancelled, expired or failed draft could still have an unrecorded broadcast or reorg.
+      // Do not recycle a request until independent chain reconciliation is implemented.
+      if (requestData.activePaymentId) throw new ApiError(409, 'PAYMENT_IN_PROGRESS', 'A payment for this request requires reconciliation before it can be retried.');
+    }
+    const deadline = Math.floor(Math.min(now + 15 * 60_000, requestData ? Date.parse(requestData.expiresAt) : Number.MAX_SAFE_INTEGER) / 1000);
+    // Bind the reference to the payer so another account cannot front-run and consume it.
+    const suffix = hashText(input.paymentRequestId ? `easystart-request:${input.paymentRequestId}` : `easystart-payment:${id}`).slice(2, 26);
+    const reference = `${sender.address.toLowerCase()}${suffix}`;
+    const receiverUid = recipientOwner.data()?.uid;
+    const status = risk.reviewRequired ? 'risk_check' : 'awaiting_signature';
+    const data = { ownerUid: current.uid, participantUids: [current.uid], recipientUid: receiverUid ?? null, networkMode: mode, sender: sender.address, recipient, senderWalletId: sender.id, amountBaseUnits: input.amountBaseUnits, chainId: input.chainId, tokenAddress: null, description: input.description, paymentRequestId: input.paymentRequestId ?? null, reference, deadline, processorAddress: processor, processorCodeHash: codeHash, risk, status, transactionHash: null, confirmationCount: 0, createdAt, updatedAt: createdAt, statusHistory: [{ status: 'created', at: createdAt }, { status: 'risk_check', at: createdAt }, ...(status === 'awaiting_signature' ? [{ status, at: createdAt }] : [])] };
+    tx.create(paymentRef, data); tx.create(idemRef, { ownerUid: current.uid, scope: 'payment', payloadHash, resourceId: id, createdAt });
+    if (requestRef) tx.update(requestRef, { activePaymentId: id });
+    if (risk.reviewRequired) tx.create(db.collection('fraudAlerts').doc(id), { paymentId: id, ownerUid: current.uid, score: risk.score, category: risk.category, reasons: risk.reasons, status: 'needs_review', createdAt });
+    return toPayment(id, data, current.uid);
+  });
+  res.status(201).json({ success: true, data: result });
+});
+paymentsRouter.get('/:id', async (req, res) => { const current = principal(req), payment = await ownedPayment(req.params.id, current.uid); res.json({ success: true, data: toPayment(payment.id, payment.data, current.uid) }); });
+paymentsRouter.get('/:id/quote', async (req, res) => {
+  const { data } = await ownedPayment(req.params.id, principal(req).uid);
+  const mode: NetworkMode = data.networkMode === 'sepolia' ? 'sepolia' : 'local';
+  const configuredProcessor = processorAddress(mode); // refuse new signing work when the experimental feature is disabled
+  assertCurrentProcessor(data, configuredProcessor);
+  if (data.status !== 'awaiting_signature' || data.deadline * 1000 <= Date.now()) throw new ApiError(409, 'PAYMENT_NOT_SIGNABLE', 'This payment is not available for signing.');
+  const provider = await rpcProvider(data.chainId, mode), calldata = processorInterface.encodeFunctionData('payNative', [data.recipient, data.reference, data.deadline]);
+  try {
+    await assertProcessorCode(provider, data.processorAddress, data.processorCodeHash);
+    const [fee, gas] = await Promise.all([withTimeout(provider.getFeeData(), 10_000), withTimeout(provider.estimateGas({ from: data.sender, to: data.processorAddress, data: calldata, value: BigInt(data.amountBaseUnits) }), 10_000)]);
+    const price = fee.maxFeePerGas ?? fee.gasPrice;
+    if (!price) throw new ApiError(503, 'GAS_UNAVAILABLE', 'A gas estimate is not available right now.');
+    res.json({ success: true, data: { gasLimit: gas.toString(), feePerGasBaseUnits: price.toString(), estimatedFeeBaseUnits: (gas * price).toString(), processorAddress: data.processorAddress, checkedAt: new Date().toISOString() } });
+  } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(503, 'GAS_ESTIMATION_FAILED', 'Could not estimate gas. Check the wallet balance and network configuration.'); } finally { provider.destroy(); }
+});
+// Claim the single signing attempt on the server before opening a wallet. If a browser
+// disappears or the wallet outcome is unknown, the draft remains locked for reconciliation.
+paymentsRouter.post('/:id/begin-signing', async (req, res) => {
+  const uid = principal(req).uid, payment = await ownedPayment(req.params.id, uid);
+  const mode: NetworkMode = payment.data.networkMode === 'sepolia' ? 'sepolia' : 'local';
+  const configuredProcessor = processorAddress(mode);
+  assertCurrentProcessor(payment.data, configuredProcessor);
+  if (payment.data.status !== 'awaiting_signature' || payment.data.deadline * 1000 <= Date.now()) {
+    throw new ApiError(409, 'SIGNING_ALREADY_STARTED', 'This payment is not available for a new signing attempt. Check its existing status.');
+  }
+  const provider = await rpcProvider(payment.data.chainId, mode);
+  try {
+    await assertProcessorCode(provider, payment.data.processorAddress, payment.data.processorCodeHash);
+    if (mode === 'local') {
+      await preHydrateLocalAccountsOnChain(provider, [payment.data.sender, payment.data.recipient]);
+    }
+  }
+  finally { provider.destroy(); }
+  const db = firestore(), ref = db.collection('transactions').doc(payment.id);
+  const updated = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref), data = snap.data();
+    if (!data || data.ownerUid !== uid) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+    if (data.status !== 'awaiting_signature' || data.transactionHash || data.deadline * 1000 <= Date.now()) {
+      throw new ApiError(409, 'SIGNING_ALREADY_STARTED', 'A signing attempt is already in progress or this payment has expired. Do not sign again.');
+    }
+    const now = new Date().toISOString();
+    const next = { ...data, status: 'signing', signingStartedAt: now, updatedAt: now, statusHistory: [...(data.statusHistory || []), { status: 'signing', at: now }] };
+    tx.update(ref, next); return toPayment(payment.id, next, uid);
+  });
+  res.json({ success: true, data: updated });
+});
+paymentsRouter.post('/:id/submit', async (req, res) => {
+  const input = z.object({ transactionHash: z.string().regex(HASH_PATTERN) }).strict().parse(req.body), transactionHash = input.transactionHash.toLowerCase(), uid = principal(req).uid;
+  const { id, data } = await ownedPayment(req.params.id, uid);
+  if (data.transactionHash === transactionHash && ['submitted', 'confirming', 'confirmed', 'failed'].includes(data.status)) return res.json({ success: true, data: toPayment(id, data, uid) });
+  if (!['awaiting_signature', 'signing', 'cancelled', 'expired'].includes(data.status)) throw new ApiError(409, 'PAYMENT_NOT_SIGNABLE', 'This payment is not available for submission.');
+  const mode: NetworkMode = data.networkMode === 'sepolia' ? 'sepolia' : 'local';
+  const provider = await rpcProvider(data.chainId, mode);
+  let chainTx; try { await assertProcessorCode(provider, data.processorAddress, data.processorCodeHash); chainTx = await withTimeout(provider.getTransaction(transactionHash), 10_000); } catch (error) { if (error instanceof ApiError) throw error; throw new ApiError(503, 'RPC_UNAVAILABLE', 'The blockchain connection is temporarily unavailable.'); } finally { provider.destroy(); }
+  if (!chainTx) throw new ApiError(409, 'TRANSACTION_NOT_VISIBLE', 'The transaction is not visible on the RPC yet. Retry recording the same hash; do not sign again.');
+  if (!matchesTransaction(chainTx, { sender: data.sender, recipient: data.recipient, amountBaseUnits: data.amountBaseUnits, reference: data.reference, deadline: data.deadline, processorAddress: data.processorAddress })) throw new ApiError(400, 'TRANSACTION_MISMATCH', 'The transaction does not match the authorized payment details.');
+  const db = firestore(), ref = db.collection('transactions').doc(id), hashRef = db.collection('transactionHashes').doc(`${data.chainId}_${transactionHash.toLowerCase()}`);
+  const result = await db.runTransaction(async (tx) => {
+    const [current, hash] = await Promise.all([tx.get(ref), tx.get(hashRef)]), value = current.data();
+    if (!value || value.ownerUid !== uid) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+    if (hash.exists && hash.data()?.paymentId !== id) throw new ApiError(409, 'DUPLICATE_TRANSACTION', 'This transaction hash is already associated with another payment.');
+    if (value.transactionHash === transactionHash) return toPayment(id, value, uid);
+    if (!['awaiting_signature', 'signing', 'cancelled', 'expired'].includes(value.status)) throw new ApiError(409, 'PAYMENT_NOT_SIGNABLE', 'This payment is no longer available for submission.');
+    const updated = { ...value, participantUids: [...new Set([uid, ...(value.recipientUid && value.recipientUid !== uid ? [value.recipientUid] : [])])], transactionHash, status: 'submitted', updatedAt: new Date().toISOString(), statusHistory: [...(value.statusHistory || []), { status: 'submitted', at: new Date().toISOString() }] };
+    tx.update(ref, updated); tx.set(hashRef, { paymentId: id, chainId: data.chainId, transactionHash, createdAt: new Date().toISOString() });
+    return toPayment(id, updated, uid);
+  });
+  return res.json({ success: true, data: result });
+});
+paymentsRouter.post('/:id/verify', async (req, res) => { const id = uuidSchema.parse(req.params.id); res.json({ success: true, data: await verifyPayment(id, principal(req).uid) }); });
+paymentsRouter.post('/:id/cancel', async (req, res) => {
+  const id = uuidSchema.parse(req.params.id), uid = principal(req).uid, db = firestore();
+  await db.runTransaction(async (tx) => {
+    const ref = db.collection('transactions').doc(id), snap = await tx.get(ref), data = snap.data();
+    if (!data || data.ownerUid !== uid) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+    if (data.status === 'cancelled') return;
+    if (!['created', 'risk_check', 'awaiting_signature'].includes(data.status) || data.transactionHash) throw new ApiError(409, 'CANNOT_CANCEL', 'A submitted payment cannot be cancelled here.');
+    tx.update(ref, { status: 'cancelled', updatedAt: new Date().toISOString(), statusHistory: [...(data.statusHistory || []), { status: 'cancelled', at: new Date().toISOString() }] });
+    // The request stays locked: a signature obtained outside the app may still settle.
+  });
+  res.json({ success: true, data: { cancelled: true } });
+});

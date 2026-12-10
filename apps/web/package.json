@@ -1,0 +1,40 @@
+{
+  "name": "@easystart/web",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json",
+    "preview": "vite preview --host 0.0.0.0"
+  },
+  "dependencies": {
+    "@easystart/shared": "0.1.0",
+    "@hookform/resolvers": "5.1.1",
+    "@tanstack/react-query": "5.80.7",
+    "clsx": "2.1.1",
+    "ethers": "6.15.0",
+    "firebase": "11.10.0",
+    "framer-motion": "^15.0.2",
+    "lucide-react": "0.468.0",
+    "qrcode.react": "4.2.0",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "react-hook-form": "7.60.0",
+    "react-router-dom": "7.18.7",
+    "recharts": "2.15.4",
+    "sonner": "2.0.5",
+    "thirdweb": "^5.100.2",
+    "zod": "3.25.67"
+  },
+  "devDependencies": {
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.6",
+    "@vitejs/plugin-react": "4.5.2",
+    "autoprefixer": "10.4.21",
+    "postcss": "^8.5.5",
+    "tailwindcss": "3.4.17",
+    "vite": "^6.4.6"
+  }
+}

@@ -1,0 +1,8 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // All currently implemented financial and identity data is server-owned.
+    // Admin SDK bypasses these rules; the API must always enforce identity and ownership.
+    match /{document=**} { allow read, write: if false; }
+  }
+}
