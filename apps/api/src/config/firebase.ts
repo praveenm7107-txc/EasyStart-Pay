@@ -21,35 +21,117 @@ function isValidJsonFile(filePath: string): boolean {
   }
 }
 
-function parseInlineServiceAccount(raw: string): ServiceAccount | null {
-  const trimmed = raw.trim();
+function normalizeServiceAccountObject(parsed: Record<string, unknown>): ServiceAccount | null {
+  const type = typeof parsed.type === 'string' ? parsed.type : '';
+  const projectId = typeof parsed.project_id === 'string'
+    ? parsed.project_id
+    : typeof parsed.projectId === 'string'
+      ? parsed.projectId
+      : '';
+  const clientEmail = typeof parsed.client_email === 'string'
+    ? parsed.client_email
+    : typeof parsed.clientEmail === 'string'
+      ? parsed.clientEmail
+      : '';
+  const rawPrivateKey = typeof parsed.private_key === 'string'
+    ? parsed.private_key
+    : typeof parsed.privateKey === 'string'
+      ? parsed.privateKey
+      : '';
+  if (!projectId || !clientEmail || !rawPrivateKey) return null;
+  if (type && type !== 'service_account') return null;
+  const privateKey = rawPrivateKey.replace(/\\n/g, '\n');
+  return {
+    ...parsed,
+    type: type || 'service_account',
+    project_id: projectId,
+    client_email: clientEmail,
+    private_key: privateKey,
+    projectId,
+    clientEmail,
+    privateKey,
+  } as ServiceAccount;
+}
+
+function escapeNewlinesInsideStrings(jsonText: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < jsonText.length; i++) {
+    const ch = jsonText[i]!;
+    if (escaped) {
+      out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\') {
+      out += ch;
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      out += ch;
+      continue;
+    }
+    if (inString && ch === '\n') {
+      out += '\\n';
+      continue;
+    }
+    if (inString && ch === '\r') {
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+export function parseInlineServiceAccount(raw: string): ServiceAccount | null {
+  const trimmed = raw.replace(/^\uFEFF/, '').trim();
   if (!trimmed) return null;
-  const candidates = [trimmed];
-  if (!trimmed.startsWith('{')) {
-    try {
-      candidates.push(Buffer.from(trimmed, 'base64').toString('utf8'));
-    } catch {
-      // Ignore invalid base64 and check raw JSON only.
+  const inputs = [trimmed];
+  if ((trimmed.startsWith("'") && trimmed.endsWith("'")) || (trimmed.startsWith('"') && trimmed.endsWith('"'))) {
+    const inner = trimmed.slice(1, -1).trim();
+    if (inner) inputs.push(inner);
+  }
+  const candidates: string[] = [];
+  for (const input of inputs) {
+    candidates.push(input, escapeNewlinesInsideStrings(input));
+    if (!input.startsWith('{')) {
+      try {
+        const normalizedB64 = input.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+        const decoded = Buffer.from(normalizedB64, 'base64').toString('utf8').replace(/^\uFEFF/, '').trim();
+        if (decoded) candidates.push(decoded, escapeNewlinesInsideStrings(decoded));
+      } catch {
+        // Ignore invalid base64 and check raw JSON candidates only.
+      }
     }
   }
   for (const candidate of candidates) {
     try {
-      const parsed = JSON.parse(candidate) as Record<string, unknown>;
-      if (
-        typeof parsed === 'object'
-        && parsed !== null
-        && typeof parsed.type === 'string'
-        && typeof parsed.project_id === 'string'
-        && typeof parsed.private_key === 'string'
-        && typeof parsed.client_email === 'string'
-      ) {
-        return parsed as unknown as ServiceAccount;
+      let parsed: unknown = JSON.parse(candidate);
+      if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+      if (typeof parsed === 'object' && parsed !== null) {
+        const account = normalizeServiceAccountObject(parsed as Record<string, unknown>);
+        if (account) return account;
       }
     } catch {
       // Try next candidate.
     }
   }
   return null;
+}
+
+function splitEnvServiceAccount(): ServiceAccount | null {
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.trim();
+  if (!clientEmail || !privateKey) return null;
+  return normalizeServiceAccountObject({
+    type: 'service_account',
+    project_id: env.projectId,
+    client_email: clientEmail,
+    private_key: privateKey,
+  });
 }
 
 export function firebaseCredentialStatus(): FirebaseCredentialStatus {
@@ -60,6 +142,9 @@ export function firebaseCredentialStatus(): FirebaseCredentialStatus {
   const inlineCreds = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
   if (inlineCreds) {
     if (!parseInlineServiceAccount(inlineCreds)) return { ready: false, reason: 'CREDENTIALS_INVALID' };
+    return { ready: true, mode: 'service_account' };
+  }
+  if (splitEnvServiceAccount()) {
     return { ready: true, mode: 'service_account' };
   }
   const credentialsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
@@ -93,7 +178,7 @@ function adminApp() {
   }
   const inlineAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
     ? parseInlineServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT_JSON)
-    : null;
+    : splitEnvServiceAccount();
   return getApps()[0] ?? initializeApp({
     credential: inlineAccount ? cert(inlineAccount) : applicationDefault(),
     projectId: env.projectId,

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import request from 'supertest';
 import { experimentalPaymentsAllowed, isLocalRpcUrl } from '../apps/api/src/config/env.js';
+import { parseInlineServiceAccount } from '../apps/api/src/config/firebase.js';
 import { safeRequestPath } from '../apps/api/src/services/logPaths.js';
 import { createApp } from '../apps/api/src/app.js';
 import { requireRecentAuth, type Principal } from '../apps/api/src/middleware/auth.js';
@@ -79,5 +80,16 @@ describe('foundation and security boundaries', () => {
     expect(sepoliaConfig.body.data.services.localFaucetEnabled).toBe(false);
     expect(invoicesUnauth.body.error.code).toBe('AUTH_REQUIRED');
     expect(deleteUnauth.body.error.code).toBe('AUTH_REQUIRED');
+  });
+  it('parses inline Firebase service account credentials from raw, multiline, double-encoded, and base64 inputs', () => {
+    const sample = { type: 'service_account', project_id: 'easystart-pay', client_email: 'svc@easystart-pay.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\\nABC\\n-----END PRIVATE KEY-----\\n' };
+    const json = JSON.stringify(sample);
+    const multilineJson = `{"type":"service_account","project_id":"easystart-pay","client_email":"svc@easystart-pay.iam.gserviceaccount.com","private_key":"-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----\n"}`;
+    const base64 = Buffer.from(json, 'utf8').toString('base64');
+    expect(parseInlineServiceAccount(json)?.privateKey).toContain('\nABC\n');
+    expect(parseInlineServiceAccount(multilineJson)?.projectId).toBe('easystart-pay');
+    expect(parseInlineServiceAccount(JSON.stringify(json))?.clientEmail).toBe(sample.client_email);
+    expect(parseInlineServiceAccount(`  ${base64.slice(0, 12)}\n${base64.slice(12)}  `)?.projectId).toBe('easystart-pay');
+    expect(parseInlineServiceAccount('not-json-at-all')).toBeNull();
   });
 });
