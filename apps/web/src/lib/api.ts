@@ -1,6 +1,7 @@
 import { getToken } from 'firebase/app-check';
 import { auth, appCheck } from './firebase';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
 const MODE_STORAGE_KEY = 'easystart-network-mode';
 let activeWalletAddress: string | null = null;
 const modeListeners = new Set<() => void>();
@@ -43,7 +44,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
   }
   let response: Response;
-  try { response = await fetch(`/api/v1${path}`, { ...init, headers }); }
+  try { response = await fetch(`${API_BASE_URL}/api/v1${path}`, { ...init, headers }); }
   catch { throw new ApiError('Cannot reach the server. Please try again.', 'NETWORK_ERROR', 0); }
   const body = await response.json().catch(() => null) as ApiEnvelope<T> | null;
   if (!response.ok || !body?.success) {

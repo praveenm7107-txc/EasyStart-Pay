@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
+import { applicationDefault, cert, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getAppCheck } from 'firebase-admin/app-check';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -21,10 +21,46 @@ function isValidJsonFile(filePath: string): boolean {
   }
 }
 
+function parseInlineServiceAccount(raw: string): ServiceAccount | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidates = [trimmed];
+  if (!trimmed.startsWith('{')) {
+    try {
+      candidates.push(Buffer.from(trimmed, 'base64').toString('utf8'));
+    } catch {
+      // Ignore invalid base64 and check raw JSON only.
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as Record<string, unknown>;
+      if (
+        typeof parsed === 'object'
+        && parsed !== null
+        && typeof parsed.type === 'string'
+        && typeof parsed.project_id === 'string'
+        && typeof parsed.private_key === 'string'
+        && typeof parsed.client_email === 'string'
+      ) {
+        return parsed as unknown as ServiceAccount;
+      }
+    } catch {
+      // Try next candidate.
+    }
+  }
+  return null;
+}
+
 export function firebaseCredentialStatus(): FirebaseCredentialStatus {
   if (!env.firebaseEnabled) return { ready: false, reason: 'FIREBASE_ADMIN_DISABLED' };
   if (process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST) {
     return { ready: true, mode: 'emulator' };
+  }
+  const inlineCreds = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (inlineCreds) {
+    if (!parseInlineServiceAccount(inlineCreds)) return { ready: false, reason: 'CREDENTIALS_INVALID' };
+    return { ready: true, mode: 'service_account' };
   }
   const credentialsPath = process.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
   if (credentialsPath) {
@@ -49,13 +85,19 @@ function adminApp() {
   if (!status.ready) {
     const messages: Record<typeof status.reason, string> = {
       FIREBASE_ADMIN_DISABLED: 'Secure account storage is not configured on this server yet.',
-      CREDENTIALS_MISSING: 'Firebase Admin credentials are missing. Set GOOGLE_APPLICATION_CREDENTIALS in .env or configure Application Default Credentials.',
+      CREDENTIALS_MISSING: 'Firebase Admin credentials are missing. Set FIREBASE_SERVICE_ACCOUNT_JSON or GOOGLE_APPLICATION_CREDENTIALS, or configure Application Default Credentials.',
       CREDENTIALS_FILE_NOT_FOUND: 'The GOOGLE_APPLICATION_CREDENTIALS file could not be found.',
-      CREDENTIALS_INVALID: 'The GOOGLE_APPLICATION_CREDENTIALS file is not valid JSON credentials.',
+      CREDENTIALS_INVALID: 'The Firebase Admin credentials value is not valid service account JSON.',
     };
     throw new ApiError(503, 'FIREBASE_NOT_CONFIGURED', messages[status.reason]);
   }
-  return getApps()[0] ?? initializeApp({ credential: applicationDefault(), projectId: env.projectId });
+  const inlineAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+    ? parseInlineServiceAccount(process.env.FIREBASE_SERVICE_ACCOUNT_JSON)
+    : null;
+  return getApps()[0] ?? initializeApp({
+    credential: inlineAccount ? cert(inlineAccount) : applicationDefault(),
+    projectId: env.projectId,
+  });
 }
 
 export async function verifyDatabaseConnection(timeoutMs = 3000): Promise<{ connected: boolean; reason?: string }> {

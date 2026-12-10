@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@easystart/shared": "0.1.0",
+    "@nomicfoundation/hardhat-verify": "^2.1.4",
     "dotenv": "16.5.0",
     "ethers": "6.15.0",
     "express": "5.1.0",
@@ -22,7 +23,7 @@
     "zod": "3.25.67"
   },
   "devDependencies": {
-    "@types/express": "5.0.3",
+    "@types/express": "^5.0.3",
     "@types/supertest": "6.0.3"
   }
 }

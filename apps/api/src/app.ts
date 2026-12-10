@@ -21,6 +21,26 @@ export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  const allowedOrigins = (process.env.CORS_ORIGIN ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  if (allowedOrigins.length > 0) {
+    app.use((req, res, next) => {
+      const origin = req.headers.origin;
+      if (origin && (allowedOrigins.includes('*') || allowedOrigins.includes(origin))) {
+        res.setHeader('Access-Control-Allow-Origin', allowedOrigins.includes('*') ? '*' : origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,X-Firebase-AppCheck,X-Network-Mode,X-Wallet-Address');
+      }
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+      next();
+    });
+  }
   app.use(helmet());
   app.use(pinoHttp({ logger, genReqId: () => randomUUID(), serializers: { req(req) { return { id: req.id, method: req.method, path: safeRequestPath(String(req.url)) }; }, res(res) { return { statusCode: res.statusCode }; } } }));
   app.use(express.json({ limit: '32kb', strict: true }));

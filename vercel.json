@@ -1,0 +1,44 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "api": {
+      "root": "apps/api",
+      "framework": "express",
+      "entrypoint": "dist/server.js",
+      "installCommand": "npm ci --include=dev",
+      "buildCommand": "npm run build --workspace=@easystart/shared && npm run build --workspace=@easystart/api",
+      "functions": {
+        "dist/server.js": {
+          "maxDuration": 30
+        }
+      }
+    },
+    "web": {
+      "root": "apps/web",
+      "framework": "vite",
+      "installCommand": "npm ci --include=dev && node -e \"if(process.platform==='linux'){const v=require(require.resolve('rollup/package.json')).version;const p=process.arch==='arm64'?'@rollup/rollup-linux-arm64-gnu':'@rollup/rollup-linux-x64-gnu';try{require.resolve(p)}catch{require('node:child_process').execSync('npm install --no-save '+p+'@'+v,{stdio:'inherit'})}}\"",
+      "buildCommand": "npm run build --workspace=@easystart/shared && npm run build --workspace=@easystart/web",
+      "outputDirectory": "dist",
+      "rewrites": [
+        {
+          "source": "/(.*)",
+          "destination": "/index.html"
+        }
+      ]
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "api"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "web"
+      }
+    }
+  ]
+}
