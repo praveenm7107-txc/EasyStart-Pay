@@ -4,11 +4,11 @@
     "api": {
       "root": "apps/api",
       "framework": "express",
-      "entrypoint": "dist/server.js",
+      "entrypoint": "src/server.ts",
       "installCommand": "npm ci --include=dev",
       "buildCommand": "npm run build --workspace=@easystart/shared && npm run build --workspace=@easystart/api",
       "functions": {
-        "dist/server.js": {
+        "src/server.ts": {
           "maxDuration": 30
         }
       }
