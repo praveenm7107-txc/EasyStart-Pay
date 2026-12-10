@@ -5,7 +5,7 @@
       "root": "apps/api",
       "framework": "express",
       "entrypoint": "src/server.ts",
-      "installCommand": "npm ci --include=dev",
+      "installCommand": "npm install --include=dev --no-audit --no-fund",
       "buildCommand": "npm run build --workspace=@easystart/shared && npm run build --workspace=@easystart/api",
       "functions": {
         "src/server.ts": {
@@ -16,7 +16,7 @@
     "web": {
       "root": "apps/web",
       "framework": "vite",
-      "installCommand": "npm ci --include=dev && node -e \"if(process.platform==='linux'){const v=require(require.resolve('rollup/package.json')).version;const p=process.arch==='arm64'?'@rollup/rollup-linux-arm64-gnu':'@rollup/rollup-linux-x64-gnu';try{require.resolve(p)}catch{require('node:child_process').execSync('npm install --no-save '+p+'@'+v,{stdio:'inherit'})}}\"",
+      "installCommand": "npm install --include=dev --no-audit --no-fund && node -e \"if(process.platform==='linux'){let v;try{v=require(require.resolve('rollup/package.json')).version}catch{};if(v){const p=process.arch==='arm64'?'@rollup/rollup-linux-arm64-gnu':'@rollup/rollup-linux-x64-gnu';try{require.resolve(p)}catch{require('node:child_process').execSync('npm install --no-save --no-audit --no-fund '+p+'@'+v,{stdio:'inherit'})}}}\"",
       "buildCommand": "npm run build --workspace=@easystart/shared && npm run build --workspace=@easystart/web",
       "outputDirectory": "dist",
       "rewrites": [
