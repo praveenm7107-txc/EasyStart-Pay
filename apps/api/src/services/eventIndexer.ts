@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { FieldValue, type DocumentData, type DocumentReference, type DocumentSnapshot, type Firestore } from 'firebase-admin/firestore';
 import { type Block, type JsonRpcProvider, type Log, ZeroAddress } from 'ethers';
 import { SEPOLIA_CHAIN_ID } from '@easystart/shared';
-import { firestore } from '../config/firebase.js';
+import { firebaseCredentialStatus, firestore } from '../config/firebase.js';
 import { env } from '../config/env.js';
 import { ApiError } from '../middleware/errors.js';
 import { assertProcessorCode, normalizedAddress, rpcProvider, withTimeout } from './chain.js';
@@ -296,7 +296,7 @@ export async function runEventIndexerOnce(options: { startBlock?: number; batchB
 
 export function startEventIndexer() {
   if (!env.eventIndexerEnabled) return;
-  if (env.eventIndexerStartBlock === null || !env.firebaseEnabled || !env.sepoliaRpcUrl || !env.paymentProcessor || !env.processorCodeHash) {
+  if (env.eventIndexerStartBlock === null || !env.firebaseEnabled || !firebaseCredentialStatus().ready || !env.sepoliaRpcUrl || !env.paymentProcessor || !env.processorCodeHash) {
     logger.error('Experimental event indexer is not starting: required configuration is missing'); return;
   }
   let running = false;

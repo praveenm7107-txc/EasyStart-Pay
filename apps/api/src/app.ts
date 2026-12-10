@@ -56,6 +56,9 @@ export function createApp() {
   app.use('/api/v1/payments', paymentsRouter);
   app.use('/api/v1/admin', adminRouter);
   app.use('/api/v1/qr', qrRouter);
+  app.get('/', (_req, res) => {
+    res.json({ success: true, data: { service: 'easystart-api', status: 'ok', health: '/api/v1/health' } });
+  });
   app.use(notFound);
   app.use(errorHandler);
   return app;

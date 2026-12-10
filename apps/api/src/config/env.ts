@@ -1,9 +1,10 @@
 import { config as loadDotenv } from 'dotenv';
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 // Workspace scripts run with apps/api as cwd. Resolve the project-root .env for both src and dist.
-const rootDir = fileURLToPath(new URL('../../../..', import.meta.url));
+const currentModuleUrl = typeof __filename === 'string' ? pathToFileURL(__filename).href : import.meta.url;
+const rootDir = fileURLToPath(new URL('../../../..', currentModuleUrl));
 loadDotenv({ path: resolve(rootDir, '.env') });
 
 // Resolve relative GOOGLE_APPLICATION_CREDENTIALS against the repository root when running from a workspace directory.

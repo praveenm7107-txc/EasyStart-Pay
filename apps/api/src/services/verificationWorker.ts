@@ -1,5 +1,5 @@
 import { FieldPath, type Firestore, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
-import { firestore } from '../config/firebase.js';
+import { firebaseCredentialStatus, firestore } from '../config/firebase.js';
 import { env } from '../config/env.js';
 import { logger } from './logger.js';
 import { verifyPayment } from './verifyPayment.js';
@@ -23,7 +23,7 @@ export async function selectVerificationBatch(db: Firestore, cursors: Cursors, n
 /** Polls recorded submissions; the separate experimental scanner handles some lost hashes. */
 export function startVerificationWorker() {
   if (!env.chainWorkerEnabled) return;
-  if (!env.firebaseEnabled || (!env.sepoliaRpcUrl && !env.localFaucetUrl) || (!env.paymentProcessor && !env.localProcessor)) { logger.warn('Chain verification worker disabled because required configuration is missing'); return; }
+  if (!env.firebaseEnabled || !firebaseCredentialStatus().ready || (!env.sepoliaRpcUrl && !env.localFaucetUrl) || (!env.paymentProcessor && !env.localProcessor)) { logger.warn('Chain verification worker disabled because required configuration is missing'); return; }
   let running = false;
   let cursors: Cursors = { pending: null, confirmed: null };
   const poll = async () => {

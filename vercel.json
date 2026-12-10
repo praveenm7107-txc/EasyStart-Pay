@@ -6,7 +6,7 @@
       "framework": "express",
       "entrypoint": "src/server.ts",
       "installCommand": "npm install --include=dev --no-audit --no-fund",
-      "buildCommand": "npm run build --workspace=@easystart/shared && npm run build --workspace=@easystart/api",
+      "buildCommand": "npm run build --workspace=@easystart/shared && npm run typecheck --workspace=@easystart/api && node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && npx esbuild src/server.ts --bundle --platform=node --format=cjs --outfile=dist/server.js --define:import.meta.url=undefined --external:dotenv --external:ethers --external:express --external:express-rate-limit --external:firebase-admin --external:helmet --external:pino --external:pino-http --external:zod --external:@nomicfoundation/hardhat-verify",
       "functions": {
         "src/server.ts": {
           "maxDuration": 30

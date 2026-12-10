@@ -1,14 +1,15 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ContractFactory, JsonRpcProvider } from 'ethers';
 import { SEPOLIA_CHAIN_ID } from '@easystart/shared';
 import { env } from '../config/env.js';
 import { hydrateAllLocalBalancesFromFirestore } from './localBalanceStore.js';
 import { logger } from './logger.js';
 
-const rootDir = fileURLToPath(new URL('../../../..', import.meta.url));
+const currentModuleUrl = typeof __filename === 'string' ? pathToFileURL(__filename).href : import.meta.url;
+const rootDir = fileURLToPath(new URL('../../../..', currentModuleUrl));
 let bootPromise: Promise<void> | null = null;
 let childProc: ChildProcess | null = null;
 
