@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import type { DashboardData, TransactionRecord } from '@easystart/shared';
+import { env } from '../config/env.js';
 import { firestore } from '../config/firebase.js';
 import { authenticate, principal } from '../middleware/auth.js';
 import { getWallets } from './wallets.js';
 import { requestNetworkMode, rpcProvider, withTimeout } from '../services/chain.js';
 import { ensureLocalWalletSynced } from '../services/localBalanceStore.js';
+import { ensureHostedLocalBalance } from '../services/localFaucet.js';
 
 export const dashboardRouter = Router();
 dashboardRouter.use(authenticate);
@@ -29,12 +31,16 @@ dashboardRouter.get('/', async (req, res) => {
   let balanceBaseUnits: string | null = null, balanceError: string | undefined;
   if (wallet) {
     try {
-      const provider = await rpcProvider(wallet.chainId, mode);
-      try {
-        balanceBaseUnits = mode === 'local'
-          ? (await ensureLocalWalletSynced({ provider, uid, walletId: wallet.id, chainId: wallet.chainId, address: wallet.address })).toString()
-          : (await withTimeout(provider.getBalance(wallet.address), 10_000)).toString();
-      } finally { provider.destroy(); }
+      if (mode === 'local' && !env.localTestnet) {
+        balanceBaseUnits = (await ensureHostedLocalBalance({ uid, chainId: wallet.chainId, address: wallet.address })).toString();
+      } else {
+        const provider = await rpcProvider(wallet.chainId, mode);
+        try {
+          balanceBaseUnits = mode === 'local'
+            ? (await ensureLocalWalletSynced({ provider, uid, walletId: wallet.id, chainId: wallet.chainId, address: wallet.address })).toString()
+            : (await withTimeout(provider.getBalance(wallet.address), 10_000)).toString();
+        } finally { provider.destroy(); }
+      }
     }
     catch { balanceError = 'Balance unavailable. Check the blockchain connection.'; }
   }

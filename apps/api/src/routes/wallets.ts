@@ -2,12 +2,13 @@ import { Router } from 'express';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { verifyMessage } from 'ethers';
 import { walletChallengeSchema, walletVerifySchema, type WalletRecord } from '@easystart/shared';
+import { env } from '../config/env.js';
 import { firestore } from '../config/firebase.js';
 import { authenticate, principal } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errors.js';
 import { assertSupportedChain, normalizedAddress, requestNetworkMode, rpcProvider, withTimeout } from '../services/chain.js';
 import { ensureLocalWalletSynced } from '../services/localBalanceStore.js';
-import { fundNewUserWallet } from '../services/localFaucet.js';
+import { ensureHostedLocalBalance, fundNewUserWallet } from '../services/localFaucet.js';
 
 export const walletsRouter = Router();
 walletsRouter.use(authenticate);
@@ -86,6 +87,14 @@ walletsRouter.get('/:id/balance', async (req, res) => {
   const snap = await firestore().collection('wallets').doc(req.params.id).get();
   const wallet = snap.data();
   if (!wallet || wallet.uid !== uid) throw new ApiError(404, 'WALLET_NOT_FOUND', 'Wallet not found.');
+  if (mode === 'local' && !env.localTestnet) {
+    try {
+      const balance = await ensureHostedLocalBalance({ uid, chainId: wallet.chainId, address: wallet.address });
+      return res.json({ success: true, data: { balanceBaseUnits: balance.toString(), symbol: 'ETH', chainId: wallet.chainId, checkedAt: new Date().toISOString() } });
+    } catch {
+      throw new ApiError(503, 'RPC_UNAVAILABLE', 'The wallet balance is temporarily unavailable.');
+    }
+  }
   const provider = await rpcProvider(wallet.chainId, mode);
   try {
     const balance = mode === 'local'
@@ -101,6 +110,7 @@ walletsRouter.post('/:id/faucet', async (req, res) => {
   const snap = await firestore().collection('wallets').doc(req.params.id).get();
   const wallet = snap.data();
   if (!wallet || wallet.uid !== uid) throw new ApiError(404, 'WALLET_NOT_FOUND', 'Wallet not found.');
+  if (wallet.mode === 'sepolia') throw new ApiError(400, 'FAUCET_LOCAL_ONLY', 'Default 20 ETH test balance is only available for local Ethereum wallets.');
   const result = await fundNewUserWallet({ uid, walletAddress: wallet.address, chainId: wallet.chainId });
   if (result.reason === 'FAUCET_DISABLED') throw new ApiError(503, 'FAUCET_DISABLED', 'Local testnet faucet is not enabled on this server.');
   if (result.alreadyClaimed) throw new ApiError(409, 'FAUCET_ALREADY_CLAIMED', 'Your account has already received its default test ETH grant.');

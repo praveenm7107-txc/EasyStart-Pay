@@ -20,13 +20,73 @@ export type FaucetGrantResult = {
  * is restored to its exact saved Firestore balance instead of resetting back to 20 ETH.
  */
 export async function fundNewUserWallet(params: { uid: string; walletAddress: string; chainId: number }): Promise<FaucetGrantResult> {
-  if (!env.localFaucetEnabled || params.chainId !== SEPOLIA_CHAIN_ID) {
+  if (params.chainId !== SEPOLIA_CHAIN_ID || (env.localTestnet && !env.localFaucetEnabled)) {
     return { funded: false, reason: 'FAUCET_DISABLED' };
   }
   const initialAmountWei = parseEther(env.localFaucetAmountEth);
   const db = firestore();
   const claimRef = db.collection('faucetClaims').doc(params.uid);
   const now = new Date().toISOString();
+
+  if (!env.localTestnet) {
+    const storedBalance = await getStoredLocalBalance(params.walletAddress);
+    const lock = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(claimRef);
+      const data = snap.data();
+      const pendingFresh = data?.status === 'pending'
+        && Number.isFinite(Date.parse(String(data.updatedAt ?? '')))
+        && (Date.now() - Date.parse(String(data.updatedAt)) < 30_000);
+      if (pendingFresh) return { acquired: false as const, restoreStored: false };
+      if (data?.status === 'completed') {
+        const sameWallet = typeof data.address === 'string'
+          && data.address.toLowerCase() === params.walletAddress.toLowerCase();
+        return { acquired: false as const, restoreStored: sameWallet && storedBalance === null };
+      }
+      tx.set(claimRef, {
+        uid: params.uid,
+        address: params.walletAddress,
+        chainId: params.chainId,
+        amountBaseUnits: initialAmountWei.toString(),
+        status: 'pending',
+        createdAt: data?.createdAt ?? now,
+        updatedAt: now,
+      });
+      return { acquired: true as const, restoreStored: false };
+    });
+
+    if (!lock.acquired) {
+      if (lock.restoreStored) {
+        await saveLocalBalance({
+          uid: params.uid,
+          chainId: params.chainId,
+          address: params.walletAddress,
+          balanceWei: initialAmountWei,
+          initialGrantWei: initialAmountWei,
+        });
+      }
+      return { funded: false, alreadyClaimed: true };
+    }
+
+    try {
+      await saveLocalBalance({
+        uid: params.uid,
+        chainId: params.chainId,
+        address: params.walletAddress,
+        balanceWei: initialAmountWei,
+        initialGrantWei: initialAmountWei,
+      });
+      await claimRef.update({
+        status: 'completed',
+        fundedAt: now,
+        updatedAt: new Date().toISOString(),
+      });
+      return { funded: true, amountBaseUnits: initialAmountWei.toString() };
+    } catch (error) {
+      logger.warn({ uid: params.uid, errorName: error instanceof Error ? error.name : 'UnknownError' }, 'Firestore local wallet grant failed');
+      await claimRef.update({ status: 'failed', updatedAt: new Date().toISOString() }).catch(() => {});
+      return { funded: false, reason: 'FAUCET_STORAGE_ERROR' };
+    }
+  }
 
   let provider;
   try {
@@ -115,4 +175,19 @@ export async function fundNewUserWallet(params: { uid: string; walletAddress: st
   } finally {
     provider?.destroy();
   }
+}
+
+export async function ensureHostedLocalBalance(params: {
+  uid?: string;
+  chainId: number;
+  address: string;
+}): Promise<bigint> {
+  const existing = await getStoredLocalBalance(params.address);
+  if (existing !== null) return existing;
+  if (params.uid) {
+    await fundNewUserWallet({ uid: params.uid, walletAddress: params.address, chainId: params.chainId }).catch(() => undefined);
+    const funded = await getStoredLocalBalance(params.address);
+    if (funded !== null) return funded;
+  }
+  return 0n;
 }
