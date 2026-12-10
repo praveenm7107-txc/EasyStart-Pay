@@ -19,7 +19,7 @@ export const auth = getAuth(firebaseApp);
 if (import.meta.env.MODE === 'e2e' && import.meta.env.VITE_AUTH_EMULATOR_PROXY === 'true') {
   connectAuthEmulator(auth, window.location.origin, { disableWarnings: true });
 }
-const appCheckSiteKey = import.meta.env.VITE_APP_CHECK_SITE_KEY?.trim();
+const appCheckSiteKey = import.meta.env.VITE_APP_CHECK_SITE_KEY?.replace(/^['"]|['"]$/g, '').trim();
 export const appCheck = appCheckSiteKey && appCheckSiteKey !== 'true' && appCheckSiteKey !== 'false'
   ? initializeAppCheck(firebaseApp, { provider: new ReCaptchaV3Provider(appCheckSiteKey), isTokenAutoRefreshEnabled: true })
   : null;

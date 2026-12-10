@@ -10,6 +10,7 @@ import { getBrowserEthersSigner, getInjectedEthereum, getOrCreateAutoWallet, get
 import { useConfig, useWallets } from '../lib/data';
 
 const clientId = import.meta.env.VITE_THIRDWEB_CLIENT_ID?.trim();
+const customJwtEnabled = import.meta.env.VITE_THIRDWEB_CUSTOM_JWT === 'true';
 export const thirdwebClient = clientId && clientId !== 'true' && clientId !== 'false'
   ? createThirdwebClient({ clientId })
   : null;
@@ -269,21 +270,28 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     setBrowserAddress(null);
     const chain = getSepoliaChain(false);
 
-    // First try seamless Firebase JWT OIDC embedded wallet creation.
-    try {
-      const wallet = inAppWallet();
-      const connected = await connect(async () => {
-        await wallet.connect({ client: thirdwebClient!, chain, strategy: 'jwt', jwt: await user.getIdToken() });
-        return wallet;
-      });
-      const connectedAccount = connected?.getAccount();
-      if (connectedAccount) {
-        if (networkModeRef.current === 'sepolia') setActiveApiWallet(connectedAccount.address);
-        await verifyWithServer(connectedAccount.address, (message) => connectedAccount.signMessage({ message }), 'sepolia', true);
-        return;
+    // Try seamless Firebase JWT OIDC embedded wallet creation only when custom JWT auth is enabled on thirdweb.
+    if (customJwtEnabled) {
+      try {
+        const wallet = inAppWallet();
+        const connected = await connect(async () => {
+          await wallet.connect({ client: thirdwebClient!, chain, strategy: 'jwt', jwt: await user.getIdToken() });
+          return wallet;
+        });
+        const connectedAccount = connected?.getAccount();
+        if (connectedAccount) {
+          if (networkModeRef.current === 'sepolia') setActiveApiWallet(connectedAccount.address);
+          await verifyWithServer(connectedAccount.address, (message) => connectedAccount.signMessage({ message }), 'sepolia', true);
+          return;
+        }
+      } catch (jwtError) {
+        if (!allowModal) throw jwtError;
       }
-    } catch (jwtError) {
-      if (!allowModal) throw jwtError;
+    } else if (!allowModal) {
+      if (getInjectedEthereum()) {
+        await connectBrowserWalletInternal(false, 'sepolia').catch(() => {});
+      }
+      return;
     }
 
     // Fall back to thirdweb's interactive embedded/external Connect Modal (Email OTP, Google, MetaMask).
@@ -363,7 +371,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
       }
       const attemptKey = `${user.uid}:${networkMode}`;
       if (autoAttemptedKeyRef.current === attemptKey || isConnecting || isModalConnecting || browserConnecting) return;
-      if (thirdwebClient && !sepoliaWalletRecord) {
+      if (customJwtEnabled && thirdwebClient && !sepoliaWalletRecord) {
         autoAttemptedKeyRef.current = attemptKey;
         setAutoConnecting(true);
         await connectSepoliaWallet(false).catch(() => {});

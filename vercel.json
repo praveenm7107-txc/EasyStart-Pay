@@ -19,6 +19,17 @@
       "installCommand": "npm install --include=dev --no-audit --no-fund && node -e \"if(process.platform==='linux'){let v;try{v=require(require.resolve('rollup/package.json')).version}catch{};if(v){const p=process.arch==='arm64'?'@rollup/rollup-linux-arm64-gnu':'@rollup/rollup-linux-x64-gnu';try{require.resolve(p)}catch{require('node:child_process').execSync('npm install --no-save --no-audit --no-fund '+p+'@'+v,{stdio:'inherit'})}}}\"",
       "buildCommand": "npm run build --workspace=@easystart/shared && npm run build --workspace=@easystart/web",
       "outputDirectory": "dist",
+      "headers": [
+        {
+          "source": "/(.*)",
+          "headers": [
+            {
+              "key": "Cross-Origin-Opener-Policy",
+              "value": "same-origin-allow-popups"
+            }
+          ]
+        }
+      ],
       "rewrites": [
         {
           "source": "/(.*)",
