@@ -39,8 +39,8 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     try {
       const token = await getToken(appCheck);
       headers.set('X-Firebase-AppCheck', token.token);
-    } catch {
-      // Allow public endpoints to proceed; protected endpoints enforce App Check server-side when enabled.
+    } catch (err) {
+      console.warn('App Check token unavailable:', err instanceof Error ? err.message : err);
     }
   }
   let response: Response;

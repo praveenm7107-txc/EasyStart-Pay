@@ -16,6 +16,8 @@ if (configuredCreds && !isAbsolute(configuredCreds) && !existsSync(configuredCre
 
 const bool = (v: string | undefined) => v === 'true';
 export const experimentalPaymentsAllowed = (nodeEnv: string, flag: string | undefined) => bool(flag) && nodeEnv !== 'production';
+export const hostedTestnetPaymentsAllowed = (nodeEnv: string, flag: string | undefined, hostedOverride: string | undefined) =>
+  experimentalPaymentsAllowed(nodeEnv, flag) || (bool(flag) && bool(hostedOverride));
 export function isLocalRpcUrl(value: string): boolean {
   if (!value) return false;
   try {
@@ -48,8 +50,8 @@ export const env = {
   processorCodeHash: process.env.SEPOLIA_PROCESSOR_RUNTIME_CODE_HASH || '',
   localProcessor,
   localProcessorCodeHash,
-  // Opt-in for local/testnet experimentation only. Production is blocked until independent reconciliation exists.
-  experimentalPayments: experimentalPaymentsAllowed(nodeEnv, process.env.ENABLE_EXPERIMENTAL_TESTNET_PAYMENTS),
+  // Opt-in for local/testnet experimentation only. Production requires explicit ALLOW_HOSTED_TESTNET_PAYMENTS=true.
+  experimentalPayments: hostedTestnetPaymentsAllowed(nodeEnv, process.env.ENABLE_EXPERIMENTAL_TESTNET_PAYMENTS, process.env.ALLOW_HOSTED_TESTNET_PAYMENTS),
   localTestnet: isLocalRpcUrl(localFaucetUrl),
   localFaucetEnabled: bool(process.env.ENABLE_LOCAL_FAUCET) && nodeEnv !== 'production' && isLocalRpcUrl(localFaucetUrl),
   localFaucetAmountEth: positiveDecimal(process.env.LOCAL_FAUCET_AMOUNT_ETH, '20'),

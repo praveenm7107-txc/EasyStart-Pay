@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
-import { id as hashText, ZeroAddress } from 'ethers';
+import { id as hashText, keccak256, parseEther, toUtf8Bytes, verifyMessage, ZeroAddress } from 'ethers';
 import { z } from 'zod';
 import { HASH_PATTERN, paymentDraftSchema, type PaymentIntent, type RiskAssessment } from '@easystart/shared';
 import { firestore } from '../config/firebase.js';
@@ -8,7 +8,8 @@ import { env, processorConfigForMode, type NetworkMode } from '../config/env.js'
 import { authenticate, principal } from '../middleware/auth.js';
 import { ApiError } from '../middleware/errors.js';
 import { assertProcessorCode, assertSupportedChain, normalizedAddress, requestNetworkMode, rpcProvider, withTimeout } from '../services/chain.js';
-import { preHydrateLocalAccountsOnChain } from '../services/localBalanceStore.js';
+import { LOCAL_BALANCES_COLLECTION, preHydrateLocalAccountsOnChain } from '../services/localBalanceStore.js';
+import { ensureHostedLocalBalance } from '../services/localFaucet.js';
 import { assessRisk } from '../services/risk.js';
 import { matchesTransaction, processorInterface } from '../services/paymentVerification.js';
 import { verifyPayment } from '../services/verifyPayment.js';
@@ -18,9 +19,38 @@ import { toTransaction } from './dashboard.js';
 export const paymentsRouter = Router();
 paymentsRouter.use(authenticate);
 const uuidSchema = z.string().uuid();
+const HOSTED_LOCAL_GAS_LIMIT = '21000';
+const HOSTED_LOCAL_FEE_PER_GAS_WEI = 1_000_000_000n;
+const HOSTED_LOCAL_FEE_WEI = BigInt(HOSTED_LOCAL_GAS_LIMIT) * HOSTED_LOCAL_FEE_PER_GAS_WEI;
+
+function hostedLocalTransferMessage(params: {
+  id: string;
+  reference: string;
+  sender: string;
+  recipient: string;
+  amountBaseUnits: string;
+  chainId: number;
+}) {
+  return [
+    'EasyStart Pay local transfer authorization',
+    `Payment: ${params.id}`,
+    `Reference: ${params.reference}`,
+    `From: ${params.sender.toLowerCase()}`,
+    `To: ${params.recipient.toLowerCase()}`,
+    `Amount: ${params.amountBaseUnits}`,
+    `Chain: ${params.chainId}`,
+  ].join('\n');
+}
+
 function processorAddress(mode: NetworkMode) {
   if (!env.experimentalPayments) throw new ApiError(503, 'PAYMENTS_DISABLED', 'Experimental testnet sending is disabled until reconciliation and deployment reviews are complete.');
   const cfg = processorConfigForMode(mode);
+  if (mode === 'local' && !env.localTestnet) {
+    return {
+      address: cfg.address && cfg.address !== ZeroAddress ? normalizedAddress(cfg.address) : '0x0000000000000000000000000000000000000001',
+      codeHash: /^0x[0-9a-fA-F]{64}$/.test(cfg.codeHash) ? cfg.codeHash.toLowerCase() : `0x${'0'.repeat(64)}`,
+    };
+  }
   if (!cfg.address || !cfg.rpcUrl || !/^0x[0-9a-fA-F]{64}$/.test(cfg.codeHash)) throw new ApiError(503, 'PAYMENTS_NOT_CONFIGURED', 'An RPC and verified payment contract must be configured before sending.');
   let address: string;
   try { address = normalizedAddress(cfg.address); } catch { throw new ApiError(503, 'PAYMENTS_NOT_CONFIGURED', 'The configured payment contract address is invalid.'); }
@@ -49,6 +79,12 @@ paymentsRouter.post('/drafts', async (req, res) => {
   const { address: processor, codeHash } = processorAddress(mode), recipient = normalizedAddress(input.recipient), wallets = await getWallets(current.uid), sender = wallets.find((w) => w.id === input.senderWalletId && w.chainId === input.chainId);
   if (!sender) throw new ApiError(403, 'VERIFIED_WALLET_REQUIRED', 'A verified wallet is required to send a payment.');
   if (sender.address.toLowerCase() === recipient.toLowerCase()) throw new ApiError(400, 'SAME_RECIPIENT', 'Choose a different recipient wallet.');
+  if (mode === 'local' && !env.localTestnet) {
+    const balanceWei = await ensureHostedLocalBalance({ uid: current.uid, chainId: input.chainId, address: sender.address });
+    if (balanceWei < BigInt(input.amountBaseUnits) + HOSTED_LOCAL_FEE_WEI) {
+      throw new ApiError(400, 'INSUFFICIENT_BALANCE', 'Insufficient balance in your local Ethereum wallet (including network fee).');
+    }
+  }
   const db = firestore(), id = randomUUID(), now = Date.now(), createdAt = new Date(now).toISOString();
   const history = await db.collection('transactions').where('ownerUid', '==', current.uid).orderBy('createdAt', 'desc').limit(50).get();
   const risk = assessRisk({ amountBaseUnits: input.amountBaseUnits, recipient, recent: history.docs.map((d) => d.data()) });
@@ -90,11 +126,28 @@ paymentsRouter.post('/drafts', async (req, res) => {
 });
 paymentsRouter.get('/:id', async (req, res) => { const current = principal(req), payment = await ownedPayment(req.params.id, current.uid); res.json({ success: true, data: toPayment(payment.id, payment.data, current.uid) }); });
 paymentsRouter.get('/:id/quote', async (req, res) => {
-  const { data } = await ownedPayment(req.params.id, principal(req).uid);
+  const uid = principal(req).uid;
+  const { data } = await ownedPayment(req.params.id, uid);
   const mode: NetworkMode = data.networkMode === 'sepolia' ? 'sepolia' : 'local';
   const configuredProcessor = processorAddress(mode); // refuse new signing work when the experimental feature is disabled
   assertCurrentProcessor(data, configuredProcessor);
   if (data.status !== 'awaiting_signature' || data.deadline * 1000 <= Date.now()) throw new ApiError(409, 'PAYMENT_NOT_SIGNABLE', 'This payment is not available for signing.');
+  if (mode === 'local' && !env.localTestnet) {
+    const balanceWei = await ensureHostedLocalBalance({ uid, chainId: data.chainId, address: data.sender });
+    if (balanceWei < BigInt(data.amountBaseUnits) + HOSTED_LOCAL_FEE_WEI) {
+      throw new ApiError(400, 'INSUFFICIENT_BALANCE', 'Insufficient balance in your local Ethereum wallet (including network fee).');
+    }
+    return res.json({
+      success: true,
+      data: {
+        gasLimit: HOSTED_LOCAL_GAS_LIMIT,
+        feePerGasBaseUnits: HOSTED_LOCAL_FEE_PER_GAS_WEI.toString(),
+        estimatedFeeBaseUnits: HOSTED_LOCAL_FEE_WEI.toString(),
+        processorAddress: data.processorAddress,
+        checkedAt: new Date().toISOString(),
+      },
+    });
+  }
   const provider = await rpcProvider(data.chainId, mode), calldata = processorInterface.encodeFunctionData('payNative', [data.recipient, data.reference, data.deadline]);
   try {
     await assertProcessorCode(provider, data.processorAddress, data.processorCodeHash);
@@ -114,14 +167,16 @@ paymentsRouter.post('/:id/begin-signing', async (req, res) => {
   if (payment.data.status !== 'awaiting_signature' || payment.data.deadline * 1000 <= Date.now()) {
     throw new ApiError(409, 'SIGNING_ALREADY_STARTED', 'This payment is not available for a new signing attempt. Check its existing status.');
   }
-  const provider = await rpcProvider(payment.data.chainId, mode);
-  try {
-    await assertProcessorCode(provider, payment.data.processorAddress, payment.data.processorCodeHash);
-    if (mode === 'local') {
-      await preHydrateLocalAccountsOnChain(provider, [payment.data.sender, payment.data.recipient]);
+  if (!(mode === 'local' && !env.localTestnet)) {
+    const provider = await rpcProvider(payment.data.chainId, mode);
+    try {
+      await assertProcessorCode(provider, payment.data.processorAddress, payment.data.processorCodeHash);
+      if (mode === 'local') {
+        await preHydrateLocalAccountsOnChain(provider, [payment.data.sender, payment.data.recipient]);
+      }
     }
+    finally { provider.destroy(); }
   }
-  finally { provider.destroy(); }
   const db = firestore(), ref = db.collection('transactions').doc(payment.id);
   const updated = await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref), data = snap.data();
@@ -156,6 +211,148 @@ paymentsRouter.post('/:id/submit', async (req, res) => {
     tx.update(ref, updated); tx.set(hashRef, { paymentId: id, chainId: data.chainId, transactionHash, createdAt: new Date().toISOString() });
     return toPayment(id, updated, uid);
   });
+  return res.json({ success: true, data: result });
+});
+paymentsRouter.post('/:id/execute-local', async (req, res) => {
+  const { signature } = z.object({ signature: z.string().min(10).max(512) }).strict().parse(req.body);
+  const uid = principal(req).uid;
+  const { id, data } = await ownedPayment(req.params.id, uid);
+  const mode: NetworkMode = data.networkMode === 'sepolia' ? 'sepolia' : 'local';
+  if (mode !== 'local' || env.localTestnet) {
+    throw new ApiError(400, 'LOCAL_LEDGER_ONLY', 'Hosted local execution is only available in hosted Ethereum mode.');
+  }
+  const configuredProcessor = processorAddress('local');
+  assertCurrentProcessor(data, configuredProcessor);
+  if (data.status === 'confirmed') return res.json({ success: true, data: toPayment(id, data, uid) });
+  if (!['awaiting_signature', 'signing'].includes(data.status) || data.deadline * 1000 <= Date.now()) {
+    throw new ApiError(409, 'PAYMENT_NOT_SIGNABLE', 'This payment is not available for completion.');
+  }
+  const expectedMessage = hostedLocalTransferMessage({
+    id,
+    reference: data.reference,
+    sender: data.sender,
+    recipient: data.recipient,
+    amountBaseUnits: data.amountBaseUnits,
+    chainId: data.chainId,
+  });
+  let recovered: string;
+  try {
+    recovered = normalizedAddress(verifyMessage(expectedMessage, signature));
+  } catch {
+    throw new ApiError(400, 'INVALID_SIGNATURE', 'Wallet signature verification failed.');
+  }
+  if (recovered.toLowerCase() !== String(data.sender).toLowerCase()) {
+    throw new ApiError(403, 'SIGNER_MISMATCH', 'The signature does not match the payment sender wallet.');
+  }
+
+  const db = firestore();
+  const paymentRef = db.collection('transactions').doc(id);
+  const senderKey = String(data.sender).toLowerCase();
+  const recipientKey = String(data.recipient).toLowerCase();
+  const senderBalanceRef = db.collection(LOCAL_BALANCES_COLLECTION).doc(senderKey);
+  const recipientBalanceRef = db.collection(LOCAL_BALANCES_COLLECTION).doc(recipientKey);
+  const recipientOwnerRef = db.collection('walletOwners').doc(`${data.chainId}_${recipientKey}`);
+  const requestRef = data.paymentRequestId ? db.collection('paymentRequests').doc(data.paymentRequestId) : null;
+  const amountWei = BigInt(data.amountBaseUnits);
+  const initialGrantWei = parseEther(env.localFaucetAmountEth);
+
+  const result = await db.runTransaction(async (tx) => {
+    const [paymentSnap, senderBalSnap, recipientBalSnap, recipientOwnerSnap, requestSnap] = await Promise.all([
+      tx.get(paymentRef),
+      tx.get(senderBalanceRef),
+      tx.get(recipientBalanceRef),
+      tx.get(recipientOwnerRef),
+      requestRef ? tx.get(requestRef) : Promise.resolve(null),
+    ]);
+    const current = paymentSnap.data();
+    if (!current || current.ownerUid !== uid) throw new ApiError(404, 'PAYMENT_NOT_FOUND', 'Payment not found.');
+    if (current.status === 'confirmed') return toPayment(id, current, uid);
+    if (!['awaiting_signature', 'signing'].includes(current.status)) {
+      throw new ApiError(409, 'PAYMENT_NOT_SIGNABLE', 'This payment can no longer be completed.');
+    }
+
+    const senderFaucetSnap = !senderBalSnap.exists ? await tx.get(db.collection('faucetClaims').doc(uid)) : null;
+    const recipientUid = typeof recipientOwnerSnap.data()?.uid === 'string'
+      ? recipientOwnerSnap.data()!.uid as string
+      : (typeof current.recipientUid === 'string' ? current.recipientUid : null);
+    const recipientFaucetRef = recipientUid ? db.collection('faucetClaims').doc(recipientUid) : null;
+    const recipientFaucetSnap = !recipientBalSnap.exists && recipientFaucetRef ? await tx.get(recipientFaucetRef) : null;
+
+    let senderWei = typeof senderBalSnap.data()?.balanceBaseUnits === 'string' && /^\d+$/.test(senderBalSnap.data()!.balanceBaseUnits)
+      ? BigInt(senderBalSnap.data()!.balanceBaseUnits)
+      : (senderFaucetSnap?.data()?.status !== 'completed' ? initialGrantWei : 0n);
+
+    if (senderWei < amountWei + HOSTED_LOCAL_FEE_WEI) {
+      throw new ApiError(400, 'INSUFFICIENT_BALANCE', 'Insufficient balance in your local Ethereum wallet (including network fee).');
+    }
+
+    let recipientBaseWei = typeof recipientBalSnap.data()?.balanceBaseUnits === 'string' && /^\d+$/.test(recipientBalSnap.data()!.balanceBaseUnits)
+      ? BigInt(recipientBalSnap.data()!.balanceBaseUnits)
+      : (recipientFaucetRef && recipientFaucetSnap?.data()?.status !== 'completed' ? initialGrantWei : 0n);
+
+    senderWei -= (amountWei + HOSTED_LOCAL_FEE_WEI);
+    recipientBaseWei += amountWei;
+
+    const nowIso = new Date().toISOString();
+    const txHash = keccak256(toUtf8Bytes(`easystart-local:${id}:${current.reference}`));
+
+    if (senderFaucetSnap && senderFaucetSnap.data()?.status !== 'completed') {
+      tx.set(db.collection('faucetClaims').doc(uid), {
+        uid,
+        address: current.sender,
+        chainId: current.chainId,
+        amountBaseUnits: initialGrantWei.toString(),
+        status: 'completed',
+        fundedAt: nowIso,
+        updatedAt: nowIso,
+      }, { merge: true });
+    }
+    if (recipientFaucetRef && recipientFaucetSnap && recipientFaucetSnap.data()?.status !== 'completed') {
+      tx.set(recipientFaucetRef, {
+        uid: recipientUid,
+        address: current.recipient,
+        chainId: current.chainId,
+        amountBaseUnits: initialGrantWei.toString(),
+        status: 'completed',
+        fundedAt: nowIso,
+        updatedAt: nowIso,
+      }, { merge: true });
+    }
+
+    tx.set(senderBalanceRef, {
+      uid,
+      chainId: current.chainId,
+      address: current.sender,
+      balanceBaseUnits: senderWei.toString(),
+      updatedAt: nowIso,
+    }, { merge: true });
+    tx.set(recipientBalanceRef, {
+      ...(recipientUid ? { uid: recipientUid } : {}),
+      chainId: current.chainId,
+      address: current.recipient,
+      balanceBaseUnits: recipientBaseWei.toString(),
+      updatedAt: nowIso,
+    }, { merge: true });
+
+    const participantUids = [...new Set([uid, ...(recipientUid && recipientUid !== uid ? [recipientUid] : [])])];
+    const updated = {
+      ...current,
+      participantUids,
+      recipientUid: recipientUid ?? null,
+      transactionHash: txHash,
+      status: 'confirmed',
+      confirmationCount: 1,
+      confirmedAt: nowIso,
+      updatedAt: nowIso,
+      statusHistory: [...(current.statusHistory || []), { status: 'confirmed', at: nowIso }],
+    };
+    tx.update(paymentRef, updated);
+    if (requestRef && requestSnap?.exists && requestSnap.data()?.activePaymentId === id) {
+      tx.update(requestRef, { status: 'paid', paidAt: nowIso, settledPaymentId: id });
+    }
+    return toPayment(id, updated, uid);
+  });
+
   return res.json({ success: true, data: result });
 });
 paymentsRouter.post('/:id/verify', async (req, res) => { const id = uuidSchema.parse(req.params.id); res.json({ success: true, data: await verifyPayment(id, principal(req).uid) }); });

@@ -341,18 +341,13 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [loading, configLoading, user, config?.services.firebaseAdmin, walletsLoading, connectAutoEthereum]);
 
-  // On brand-new account creation, prompt MetaMask to select/create a Sepolia account if installed.
+  // Clear one-time signup flag cleanly without interrupting local Ethereum setup with an unsolicited MetaMask prompt.
   useEffect(() => {
-    if (loading || configLoading || !user || justRegisteredUid !== user.uid || !config?.services.firebaseAdmin || walletsLoading) return;
+    if (loading || configLoading || !user || justRegisteredUid !== user.uid) return;
     if (signupMetaMaskUidRef.current === user.uid) return;
     signupMetaMaskUidRef.current = user.uid;
     clearJustRegistered();
-    if (getInjectedEthereum() && !sepoliaWalletRecord) {
-      void connectBrowserWalletInternal(true, 'sepolia').catch(() => {
-        // Do not block the user if they dismiss MetaMask during registration.
-      });
-    }
-  }, [loading, configLoading, user, justRegisteredUid, clearJustRegistered, config?.services.firebaseAdmin, walletsLoading, sepoliaWalletRecord, connectBrowserWalletInternal]);
+  }, [loading, configLoading, user, justRegisteredUid, clearJustRegistered]);
 
   // Silently restore already-authorized MetaMask Sepolia wallet (or background JWT wallet) in Sepolia mode.
   useEffect(() => {
