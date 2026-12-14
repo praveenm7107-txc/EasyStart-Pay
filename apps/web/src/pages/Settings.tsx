@@ -170,10 +170,6 @@ export function SettingsPage() {
                 <span>Settlement confirmation rule</span>
                 <strong>{config ? `${config.chain.confirmations} block(s) server-verified` : 'Checking…'}</strong>
               </div>
-              <div className="detail-row">
-                <span>App verification</span>
-                <strong>{config?.services.appCheckRequired ? 'Enforced' : 'Firebase ID token auth only'}</strong>
-              </div>
             </div>
 
             <div className="security-list spacer-top">

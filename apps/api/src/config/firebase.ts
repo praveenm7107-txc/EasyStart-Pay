@@ -158,7 +158,7 @@ export function firebaseCredentialStatus(): FirebaseCredentialStatus {
   if (existsSync(adcPath) && isValidJsonFile(adcPath)) {
     return { ready: true, mode: 'adc' };
   }
-  if (env.nodeEnv === 'production' || Boolean(process.env.K_SERVICE || process.env.GCE_METADATA_HOST)) {
+  if (process.env.K_SERVICE || process.env.GCE_METADATA_HOST || process.env.GAE_APPLICATION || process.env.FUNCTION_TARGET) {
     return { ready: true, mode: 'metadata' };
   }
   return { ready: false, reason: 'CREDENTIALS_MISSING' };
