@@ -16,7 +16,7 @@ test('authorized staff can record investigation progress through the real local 
   }
   // Start the API in this guarded test process rather than trusting an unrelated
   // server on port 4000. Refuse to start if that port is occupied.
-  Object.assign(process.env, { NODE_ENV: 'test', FIREBASE_ADMIN_ENABLED: 'false', REQUIRE_APP_CHECK: 'false', ENABLE_EXPERIMENTAL_TESTNET_PAYMENTS: 'false', ENABLE_EXPERIMENTAL_EVENT_INDEXER: 'false', ENABLE_CHAIN_WORKER: 'false', SEPOLIA_RPC_URL: '', SEPOLIA_PAYMENT_PROCESSOR: '', SEPOLIA_PROCESSOR_RUNTIME_CODE_HASH: '' });
+  Object.assign(process.env, { NODE_ENV: 'test', FIREBASE_ADMIN_ENABLED: 'false', ENABLE_EXPERIMENTAL_TESTNET_PAYMENTS: 'false', ENABLE_EXPERIMENTAL_EVENT_INDEXER: 'false', ENABLE_CHAIN_WORKER: 'false', SEPOLIA_RPC_URL: '', SEPOLIA_PAYMENT_PROCESSOR: '', SEPOLIA_PROCESSOR_RUNTIME_CODE_HASH: '' });
   const local = initializeApp({ projectId: 'demo-easystart' }, `e2e-${randomUUID()}`);
   const auth = getAuth(local), db = getFirestore(local);
   const id = randomUUID(), password = 'local-only-password', email = `operator-${id}@example.test`;

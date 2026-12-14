@@ -24,15 +24,14 @@ function explain(error: unknown) {
     'auth/network-request-failed': 'Could not reach Firebase. Check your connection.',
     'auth/invalid-phone-number': 'Enter a valid phone number including the country code.',
     'auth/invalid-verification-code': 'That verification code is incorrect.',
-    'auth/captcha-check-failed': 'The security check failed. Please try again.',
     'auth/invalid-api-key': 'Firebase rejected the API key. Check VITE_FIREBASE_API_KEY in .env.',
     'auth/api-key-not-valid': 'Firebase rejected the API key. Check VITE_FIREBASE_API_KEY in .env.',
     'auth/app-not-authorized': 'This app is not authorized to use the Firebase project. Check its API key restrictions and authorized domains.',
     'auth/configuration-not-found': 'Firebase Authentication is not configured for this project.',
     'auth/requests-to-this-api-identitytoolkit.googleapis.com-blocked': 'The API key is blocked from using Firebase Authentication. Allow the Identity Toolkit API in Google Cloud API restrictions.',
-    'auth/invalid-app-credential': 'Firebase could not verify this app. Check the App Check configuration and authorized domains.',
-    'auth/missing-app-credential': 'Firebase could not verify this app. Check the App Check configuration and authorized domains.',
-    'auth/app-check-token-is-invalid': 'Firebase rejected the App Check token. Check that the configured site key matches this domain and Firebase project.',
+    'auth/invalid-app-credential': 'Firebase could not verify this app. Check Authentication enforcement settings and authorized domains.',
+    'auth/missing-app-credential': 'Firebase could not verify this app. Check Authentication enforcement settings and authorized domains.',
+    'auth/app-check-token-is-invalid': 'Firebase Authentication still enforces App Check. Disable that enforcement in the Firebase Console.',
   };
   return messages[code ?? ''] ?? (code ? `Firebase sign-in failed (${code}). Check the Firebase project configuration and try again.` : 'We couldn’t complete that request. Please try again.');
 }

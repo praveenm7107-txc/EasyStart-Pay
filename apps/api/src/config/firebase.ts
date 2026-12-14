@@ -3,7 +3,6 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { applicationDefault, cert, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getAppCheck } from 'firebase-admin/app-check';
 import { getFirestore } from 'firebase-admin/firestore';
 import { env } from './env.js';
 import { ApiError } from '../middleware/errors.js';
@@ -206,4 +205,3 @@ export async function verifyDatabaseConnection(timeoutMs = 3000): Promise<{ conn
 
 export const firebaseAuth = () => getAuth(adminApp());
 export const firestore = () => getFirestore(adminApp());
-export const appCheck = () => getAppCheck(adminApp());

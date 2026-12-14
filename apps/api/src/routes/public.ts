@@ -34,7 +34,7 @@ publicRouter.get('/config', (req, res) => {
   const rpcConfigured = hostedLocal || Boolean(active.rpcUrl);
   const config: PublicConfig = {
     chain: { id: SEPOLIA_CHAIN_ID, name: 'Ethereum Sepolia', symbol: 'ETH', explorer: 'https://sepolia.etherscan.io', confirmations: mode === 'local' && env.localFaucetUrl ? 1 : env.confirmations },
-    services: { api: true, firebaseAdmin: firebaseReady, rpcConfigured, paymentProcessorConfigured: processorConfigured, experimentalPaymentsEnabled: env.experimentalPayments, appCheckRequired: env.requireAppCheck, localTestnet: mode === 'local' && env.localTestnet, localFaucetEnabled: mode === 'local' && env.localFaucetEnabled },
+    services: { api: true, firebaseAdmin: firebaseReady, rpcConfigured, paymentProcessorConfigured: processorConfigured, experimentalPaymentsEnabled: env.experimentalPayments, appCheckRequired: false, localTestnet: mode === 'local' && env.localTestnet, localFaucetEnabled: mode === 'local' && env.localFaucetEnabled },
     contracts: { paymentProcessor: processorConfigured ? active.address : null },
   };
   res.json({ success: true, data: config });

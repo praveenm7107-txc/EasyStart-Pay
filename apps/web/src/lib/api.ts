@@ -1,7 +1,7 @@
-import { getToken } from 'firebase/app-check';
-import { auth, appCheck } from './firebase';
+import { auth } from './firebase';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '');
+const rawApiBase = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '').trim();
+const API_BASE_URL = rawApiBase.replace(/\/api\/v1\/?$/i, '').replace(/\/+$/, '');
 const MODE_STORAGE_KEY = 'easystart-network-mode';
 let activeWalletAddress: string | null = null;
 const modeListeners = new Set<() => void>();
@@ -35,14 +35,6 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   headers.set('X-Network-Mode', getStoredNetworkMode() === 'sepolia' ? 'sepolia' : 'local');
   if (activeWalletAddress) headers.set('X-Wallet-Address', activeWalletAddress);
   if (auth.currentUser) headers.set('Authorization', `Bearer ${await auth.currentUser.getIdToken()}`);
-  if (appCheck) {
-    try {
-      const token = await getToken(appCheck);
-      headers.set('X-Firebase-AppCheck', token.token);
-    } catch (err) {
-      console.warn('App Check token unavailable:', err instanceof Error ? err.message : err);
-    }
-  }
   let response: Response;
   try { response = await fetch(`${API_BASE_URL}/api/v1${path}`, { ...init, headers }); }
   catch { throw new ApiError('Cannot reach the server. Please try again.', 'NETWORK_ERROR', 0); }

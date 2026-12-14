@@ -43,7 +43,6 @@ export const env = {
   port: positiveInt(process.env.PORT, 4000),
   projectId: process.env.FIREBASE_PROJECT_ID || 'easystart-pay',
   firebaseEnabled: bool(process.env.FIREBASE_ADMIN_ENABLED) || Boolean(process.env.FIRESTORE_EMULATOR_HOST),
-  requireAppCheck: bool(process.env.REQUIRE_APP_CHECK),
   sepoliaRpcUrl,
   localFaucetUrl,
   paymentProcessor: process.env.SEPOLIA_PAYMENT_PROCESSOR || '',
@@ -79,6 +78,6 @@ export function processorConfigForMode(mode: NetworkMode): { rpcUrl: string; add
   };
 }
 
-if (env.nodeEnv === 'production' && (!env.firebaseEnabled || !env.requireAppCheck)) {
-  throw new Error('Production requires FIREBASE_ADMIN_ENABLED=true and REQUIRE_APP_CHECK=true.');
+if (env.nodeEnv === 'production' && !env.firebaseEnabled) {
+  throw new Error('Production requires FIREBASE_ADMIN_ENABLED=true.');
 }

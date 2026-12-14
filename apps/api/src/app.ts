@@ -23,7 +23,7 @@ export function createApp() {
   app.set('trust proxy', 1);
   const allowedOrigins = (process.env.CORS_ORIGIN ?? '')
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
   if (allowedOrigins.length > 0) {
     app.use((req, res, next) => {
@@ -32,7 +32,7 @@ export function createApp() {
         res.setHeader('Access-Control-Allow-Origin', allowedOrigins.includes('*') ? '*' : origin);
         res.setHeader('Vary', 'Origin');
         res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,X-Firebase-AppCheck,X-Network-Mode,X-Wallet-Address');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,X-Network-Mode,X-Wallet-Address');
       }
       if (req.method === 'OPTIONS') {
         res.status(204).end();

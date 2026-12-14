@@ -16,6 +16,7 @@ describe('foundation and security boundaries', () => {
     ]);
     expect(config.body.data.chain.id).toBe(SEPOLIA_CHAIN_ID);
     expect(config.body.data.contracts).toBeDefined();
+    expect(config.body.data.services.appCheckRequired).toBe(false);
     expect(health.body.data.firebase).toBeDefined();
     expect(JSON.stringify(config.body)).not.toContain('privateKey');
     expect(JSON.stringify(config.body)).not.toContain('rpcUrl');

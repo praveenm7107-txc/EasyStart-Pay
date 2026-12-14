@@ -1,6 +1,6 @@
 # API documentation
 
-Base path: `/api/v1`. Responses use `{ success: true, data: ... }` or `{ success: false, error: { code, message, details? } }`. JSON request bodies are limited to 32 KB. Protected routes require `Authorization: Bearer <Firebase ID token>`; if enabled, they also require `X-Firebase-AppCheck`. The server verifies the token and revocation, determines roles from claims and checks ownership. Public config indicates configuration only, not availability or health of an external dependency.
+Base path: `/api/v1`. Responses use `{ success: true, data: ... }` or `{ success: false, error: { code, message, details? } }`. JSON request bodies are limited to 32 KB. Protected routes require `Authorization: Bearer <Firebase ID token>`. The server verifies the token and revocation, determines roles from claims and checks ownership. App Check and reCAPTCHA are not used. Public config indicates configuration only, not availability or health of an external dependency.
 
 | Method and path | Authentication | Current behavior |
 |---|---|---|

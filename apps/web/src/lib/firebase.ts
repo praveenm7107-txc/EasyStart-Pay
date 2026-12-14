@@ -1,6 +1,5 @@
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
-import { initializeAppCheck, ReCaptchaEnterpriseProvider, ReCaptchaV3Provider } from 'firebase/app-check';
 
 // Firebase web config is intentionally public. It does not grant Admin SDK privileges.
 const firebaseConfig = {
@@ -19,12 +18,3 @@ export const auth = getAuth(firebaseApp);
 if (import.meta.env.MODE === 'e2e' && import.meta.env.VITE_AUTH_EMULATOR_PROXY === 'true') {
   connectAuthEmulator(auth, window.location.origin, { disableWarnings: true });
 }
-const appCheckSiteKey = import.meta.env.VITE_APP_CHECK_SITE_KEY?.replace(/^['"]|['"]$/g, '').trim();
-export const appCheck = appCheckSiteKey && appCheckSiteKey !== 'true' && appCheckSiteKey !== 'false'
-  ? initializeAppCheck(firebaseApp, {
-      provider: import.meta.env.VITE_RECAPTCHA_ENTERPRISE === 'true'
-        ? new ReCaptchaEnterpriseProvider(appCheckSiteKey)
-        : new ReCaptchaV3Provider(appCheckSiteKey),
-      isTokenAutoRefreshEnabled: true,
-    })
-  : null;

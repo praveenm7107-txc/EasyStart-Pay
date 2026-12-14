@@ -1,5 +1,5 @@
 import type { RequestHandler } from 'express';
-import { appCheck, firebaseAuth, firebaseCredentialStatus } from '../config/firebase.js';
+import { firebaseAuth, firebaseCredentialStatus } from '../config/firebase.js';
 import { env } from '../config/env.js';
 import { logger } from '../services/logger.js';
 import { ApiError } from './errors.js';
@@ -15,17 +15,6 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
     return next(new ApiError(503, 'FIREBASE_NOT_CONFIGURED', 'Secure account storage is not configured on this server yet.'));
   }
   try {
-    if (env.requireAppCheck) {
-      const appCheckToken = req.header('X-Firebase-AppCheck');
-      if (!appCheckToken) throw new ApiError(401, 'APP_CHECK_REQUIRED', 'App verification is required.');
-      try {
-        await appCheck().verifyToken(appCheckToken);
-      } catch (err) {
-        const code = typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string' ? err.code : '';
-        if (code.startsWith('app-check/')) throw new ApiError(401, 'INVALID_APP_CHECK', 'App verification failed.');
-        throw err;
-      }
-    }
     // checkRevoked=true requires server-side credentials and prevents revoked sessions.
     const decoded = await firebaseAuth().verifyIdToken(token, true);
     const claims = Array.isArray(decoded.roles) ? decoded.roles : [];

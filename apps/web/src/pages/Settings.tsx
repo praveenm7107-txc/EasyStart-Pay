@@ -171,8 +171,8 @@ export function SettingsPage() {
                 <strong>{config ? `${config.chain.confirmations} block(s) server-verified` : 'Checking…'}</strong>
               </div>
               <div className="detail-row">
-                <span>App Check enforcement</span>
-                <strong>{config?.services.appCheckRequired ? 'Enforced' : 'Standard API token auth'}</strong>
+                <span>App verification</span>
+                <strong>{config?.services.appCheckRequired ? 'Enforced' : 'Firebase ID token auth only'}</strong>
               </div>
             </div>
 
